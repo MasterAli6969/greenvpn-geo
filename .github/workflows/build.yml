@@ -1,0 +1,63 @@
+name: build-geo
+
+# Сборка своих geo-файлов. Раз в сутки ночью + вручную кнопкой.
+# Результат кладётся в релиз с постоянным тегом latest — адрес раздачи
+# не меняется, узлам и хосту раздачи ничего не надо перенастраивать.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'config/**'
+      - 'scripts/**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Собрать geosite.dat
+        run: ./scripts/build-geosite.sh
+
+      - name: Собрать geoip.dat
+        run: ./scripts/build-geoip.sh
+
+      # 🔴 Ворота: файлы уезжают к людям только после того, как ИХ ЖЕ ядро
+      #    подтвердило, что читает оба файла и находит все категории.
+      - name: Приёмка настоящим xray
+        run: ./scripts/verify-with-xray.sh
+
+      - name: Контрольные суммы и размеры
+        run: |
+          cd output
+          sha256sum geosite.dat geoip.dat | tee SHA256SUMS
+          ls -l
+          {
+            echo "### Собрано"
+            echo
+            echo '```'
+            ls -lh geosite.dat geoip.dat
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Опубликовать в релиз latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest \
+            --title "geo-файлы YourGreen VPN" \
+            --notes "Собрано автоматически $(date -u '+%Y-%m-%d %H:%M UTC'). Проверено запуском xray-core." \
+            output/geosite.dat output/geoip.dat output/SHA256SUMS
