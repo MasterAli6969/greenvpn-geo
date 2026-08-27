@@ -30,18 +30,24 @@ V2DAT="$(go env GOPATH)/bin/v2dat"
 
 mapfile -t CATS < <(grep -vE '^\s*(#|$)' "$ROOT/config/categories.txt")
 echo "==> распаковываем категории: ${CATS[*]}"
+mkdir -p "$WORK/unpacked"
 for c in "${CATS[@]}"; do
-    "$V2DAT" unpack geosite -d "$WORK/unpacked" -f "$c" "$WORK/upstream.dat" || {
+    # Флаг именно -o: в документации инструмента написано -d, и это неправда
+    # (проверено по исходникам v2dat, 27.08.2026).
+    "$V2DAT" unpack geosite -o "$WORK/unpacked" -f "$c" "$WORK/upstream.dat" || {
         echo "ОШИБКА: категория '$c' не найдена в исходном файле"; exit 1; }
 done
 
 echo "==> раскладываем в data/ для сборщика"
 for c in "${CATS[@]}"; do
     f="$WORK/unpacked/upstream_$c.txt"
-    [ -s "$f" ] || { echo "ОШИБКА: '$c' распаковалась пустой"; exit 1; }
-    # Сборщик v2fly не понимает голый префикс 'domain:' — у него голая строка
-    # и ЕСТЬ домен. Остальные типы (full:/keyword:/regexp:) он читает как есть.
-    sed -e 's/^domain://' "$f" > "$DATA/$c"
+    [ -s "$f" ] || {
+        echo "ОШИБКА: '$c' распаковалась пустой. Что вообще получилось:"
+        ls -la "$WORK/unpacked" || true
+        exit 1; }
+    # Формат v2dat совпадает с data-форматом сборщика один в один:
+    # голая строка — домен, плюс full: / keyword: / regexp:.
+    cp "$f" "$DATA/$c"
     echo "    $c: $(wc -l < "$DATA/$c") строк"
 done
 
